@@ -16407,10 +16407,12 @@
     if (typeof isMouseDown !== 'undefined') isMouseDown = false;
     st.held = which;
     st.zoomed = false;
-    st.fireTimer = 0.35;
+    const fastEquip = (which === 'headhunter');          // 헤드헌터: 거의 즉시 장착 (아주 빠른 드는 모션 후 바로 사격 가능)
+    st.fireTimer = fastEquip ? 0.05 : 0.35;
     Object.keys(views).forEach(k => { views[k].visible = (k === which); });
     const v = views[which];
-    v._swap = 0.3;
+    v._swapMax = fastEquip ? 0.06 : 0.3;
+    v._swap = v._swapMax;
     if (typeof gunGroup !== 'undefined') gunGroup.visible = false;
     beep(300, 0.12, 'triangle', 0.08, 700);
   }
@@ -17042,11 +17044,15 @@
       const pose = POSE[k];
       v._kick = Math.max(0, (v._kick || 0) - dt * 0.9);
       v._swap = Math.max(0, (v._swap || 0) - dt);
-      const swapDrop = v._swap > 0 ? (v._swap / 0.3) * 0.28 : 0;
+      const swapMax = v._swapMax || 0.3;
+      const swapDrop = v._swap > 0 ? (v._swap / swapMax) * (k === 'headhunter' ? 0.10 : 0.28) : 0;
       const tgt = (st.zoomed && pose.ads) ? pose.ads : pose.hip;
-      v.position.x += (tgt[0] - v.position.x) * 0.25;
-      v.position.y += ((tgt[1] - swapDrop) - v.position.y) * 0.25;
-      v.position.z += ((tgt[2] + v._kick) - v.position.z) * 0.35;
+      const fastLerp = (k === 'headhunter' && (v._swap > 0 || v._fastUntil > now));   // 헤드헌터 드는 모션 초고속
+      if (k === 'headhunter' && v._swap > 0) v._fastUntil = now + 80;
+      const lx = fastLerp ? 0.85 : 0.25, lz = fastLerp ? 0.9 : 0.35;
+      v.position.x += (tgt[0] - v.position.x) * lx;
+      v.position.y += ((tgt[1] - swapDrop) - v.position.y) * lx;
+      v.position.z += ((tgt[2] + v._kick) - v.position.z) * lz;
       if (k === 'trap' || k === 'rdv') {
         v.rotation.set(-0.55 + Math.sin(now * 0.004) * 0.03, -0.12, 0.05);
         if (v.userData.core) v.userData.core.rotation.y += dt * 3;
