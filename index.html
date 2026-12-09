@@ -699,7 +699,7 @@
       <span class="shield-val" id="shieldText">🛡️ 50</span>
       <span class="regen-tag" id="regenText">중형 보호막</span>
     </div>
-    <div class="hud-box" style="text-align:center;">
+    <div class="hud-box" style="text-align:center; display:none;">
       모드: <span id="mapNameText" style="color:#ffcc00;">일반전 (13선승)</span> | 크레딧: <span id="creditText" style="color:#00ffcc;">800</span> ¤<br>
       <span style="font-size:13px; color:#ccc;">대시(E): <span id="dashStatus" style="color:#00ffcc;">준비완료</span> | 상호작용(F) · 전황표(TAB)</span>
     </div>
@@ -11656,7 +11656,11 @@
     } catch (e) {}
   }
 
-  // 4. [C] 연막 폭발 (Cloudburst): 전방으로 투척 후 벽/바닥 충돌 시 구체 연막 생성 (7초 지속)
+  // 4. [C] 연막 폭발 (Cloudburst): 전방으로 투척 후 벽/바닥 충돌 시 구체 연막 생성 (2.5초 지속)
+  let cloudCurveHeld = false;
+  document.addEventListener('keyup', (e) => { if (e.code === 'KeyC') cloudCurveHeld = false; }, true);
+  window.addEventListener('blur', () => { cloudCurveHeld = false; });
+
   function castCloudburst() {
     if (jettState.cCharges <= 0) return;
     jettState.cCharges--;
@@ -11682,6 +11686,7 @@
       mesh: orbMesh,
       vel: dir.multiplyScalar(26),
       expanded: false,
+      curve: true,
       timer: 1.6,
       smokeRadius: 3.8
     });
@@ -11692,7 +11697,7 @@
   function expandSmokeCloud(smokeObj) {
     if (smokeObj.expanded) return;
     smokeObj.expanded = true;
-    smokeObj.timer = 7.0;
+    smokeObj.timer = 2.5;
     scene.remove(smokeObj.mesh);
 
     const cloudGroup = new THREE.Group();
@@ -11983,9 +11988,9 @@
       activeKnives.push({
         mesh: knifeMesh,
         dir,
-        speed: 78,
+        speed: 170,
         dist: 0,
-        maxDist: 110,
+        maxDist: 170,
         isBurst: burstAll
       });
     }
@@ -12266,6 +12271,8 @@
     if (e.code === 'KeyC') {
       e.preventDefault();
       e.stopImmediatePropagation();
+      if (e.repeat) return;          // 꾹 누를 때 키 반복으로 연막이 여러 개 나가는 문제 방지
+      cloudCurveHeld = true;
       castCloudburst();
     } else if (e.code === 'KeyQ') {
       e.preventDefault();
@@ -12298,11 +12305,15 @@
     e.preventDefault();
     e.stopImmediatePropagation();
     if (e.button === 0) {
+      bladeHoldFire = true; bladeFireT = 0.11;
       throwBladeStormKnives(false);
     } else if (e.button === 2) {
       throwBladeStormKnives(true);
     }
   }, true);
+
+  let bladeHoldFire = false, bladeFireT = 0;
+  document.addEventListener('mouseup', (e) => { if (e.button === 0) bladeHoldFire = false; }, true);
 
   // 12. 실시간 프레임 루프
   let lastFrameTime = performance.now();
@@ -12390,8 +12401,13 @@
       const s = activeSmokes[i];
       s.timer -= dt;
       if (!s.expanded) {
+        if (cloudCurveHeld && s.curve) {      // C 길게 누르고 시선을 움직이면 조준점 쪽으로 휘어짐
+          const aim = new THREE.Vector3(); camera.getWorldDirection(aim);
+          const sp = s.vel.length();
+          s.vel.lerp(aim.multiplyScalar(sp), Math.min(1, dt * 4.5)).setLength(sp);
+        }
         s.mesh.position.addScaledVector(s.vel, dt);
-        s.vel.y -= 9.8 * dt;
+        s.vel.y -= (s.curve && cloudCurveHeld) ? 2.0 * dt : 9.8 * dt;
         const floorH = (typeof getFloorHeightAt === 'function')
           ? getFloorHeightAt(s.mesh.position.x, s.mesh.position.z, s.mesh.position.y)
           : 0;
@@ -12420,6 +12436,11 @@
     }
 
     // 칼날 폭풍(X) 단검 투사체 업데이트
+    if (bladeHoldFire) {
+      if (!(jettState.bladeStormActive && jettState.bladeStormEquipped && jettState.knivesRemaining > 0)) bladeHoldFire = false;
+      else { bladeFireT -= dt; if (bladeFireT <= 0) { bladeFireT = 0.11; throwBladeStormKnives(false); } }
+    }
+
     for (let i = activeKnives.length - 1; i >= 0; i--) {
       const k = activeKnives[i];
       const step = k.speed * dt;
@@ -17182,7 +17203,7 @@
       C: { cost: 400, max: 1, dur: 10, dartCd: 3.0, speed: 5 },
       Q: { cost: 150, max: 2, dmg: 75, radius: 7.5 },
       E: { max: 1, recharge: 40, radius: 32, pulses: [0.4, 2.4], reveal: 1.8 },
-      X: { max: 8, beams: 3, dmg: 80, dur: 15, reveal: 4, charge: 1.3 }
+      X: { max: 8, beams: 3, dmg: 80, dur: 6.5, reveal: 4, charge: 1.0, range: 70 }
     },
     clove: {
       C: { cost: 200, max: 1, window: 10, dur: 8, hp: 50, speed: 1.6 },
@@ -17880,10 +17901,10 @@
   }
   function releaseBeam() {
     if (!S.ultActive || S.beams <= 0) return;
-    S.beams--; S.fireT = 0.9; S.floatT = 0.5;
+    S.beams--; S.fireT = 1.125; S.floatT = 0.5;   // 차징 1초 + 1.125초 = 최대 2.125초 간격
     const origin = new T.Vector3(), dir = new T.Vector3();
     camera.getWorldPosition(origin); camera.getWorldDirection(dir);
-    const ray = new T.Raycaster(origin.clone(), dir.clone());
+    const ray = new T.Raycaster(origin.clone(), dir.clone(), 0, CFG.sova.X.range);
     const hits = ray.intersectObjects(hitboxList(), true);
     const seen = new Set(); let n = 0;
     for (const h of hits) {
@@ -17894,8 +17915,8 @@
       revealEnemy(hh.en, CFG.sova.X.reveal);
     }
     const from = origin.clone().addScaledVector(dir, 1.2); from.y -= 0.25;
-    mkBeam(from, origin.clone().addScaledVector(dir, 180), 0x38bdf8, 0.5, 0.8);
-    mkBeam(from, origin.clone().addScaledVector(dir, 180), 0xe0f2fe, 0.18, 0.8);
+    mkBeam(from, origin.clone().addScaledVector(dir, CFG.sova.X.range), 0x38bdf8, 0.5, 0.8);
+    mkBeam(from, origin.clone().addScaledVector(dir, CFG.sova.X.range), 0xe0f2fe, 0.18, 0.8);
     if (views.ult) views.ult._kick = 0.25;
     beep(90, 0.6, 'sawtooth', 0.2, 600);
     if (n) beep(1300, 0.2, 'triangle', 0.12, 1800);
