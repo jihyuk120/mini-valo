@@ -2829,6 +2829,19 @@
         ring.rotation.x = -Math.PI / 2;
         ring.position.y = 0.04;
         grp.add(body, ring);
+        try {   // 바닥에 떨어진 총을 해당 스킨 모델로 표시
+          if (typeof getActiveModelForWeapon === 'function' && key !== 'spike' && typeof activeSlot !== 'undefined' && activeSlot !== 4) {
+            const hadKey = (key in equippedSkins), prevSk = equippedSkins[key];
+            if (hadKey && skin !== undefined && skin !== null) equippedSkins[key] = skin;
+            const src = getActiveModelForWeapon(key);
+            if (hadKey) equippedSkins[key] = prevSk;
+            if (src) {
+              const c = src.clone(true);
+              c.position.set(0, 0.32, 0); c.rotation.set(0, 0.5, 0); c.scale.setScalar(1.25);
+              body.visible = false; grp.add(c);
+            }
+          }
+        } catch (e) {}
       } else if (type === 'spike') {
         const spikeModel = buildValorantSpikeMesh(false, 1.05);
         spikeModel.rotation.set(0.32, 0, 0.24);
@@ -8717,6 +8730,7 @@
             rp.isDead = Boolean(msg.isDead);
             rp.mesh.visible = !rp.isDead;
             if (msg.weaponKey) rp.weaponKey = msg.weaponKey;
+            rp.weaponSkin = (msg.skin === undefined) ? null : msg.skin;
             if (typeof msg.credits === 'number') rp.credits = msg.credits;
             if (msg.agentKey && rp.agentKey !== msg.agentKey && AGENT_MODELS[msg.agentKey]) {
               const curPos = rp.mesh.position.clone();
@@ -9163,6 +9177,7 @@
           yaw: yaw,
           isDead: true,
           weaponKey: getCurrentWeaponKey(),
+          skin: (equippedSkins[getCurrentWeaponKey()] === undefined ? null : equippedSkins[getCurrentWeaponKey()]),
           agentKey: myAgent,
           credits
         });
@@ -9179,6 +9194,11 @@
           if (slotWeapons[1]) {
             spawnDroppedItem('weapon', slotWeapons[1], camera.position, equippedSkins[slotWeapons[1]]);
             try { broadcastData({ type: 'dropItem', key: slotWeapons[1], skin: equippedSkins[slotWeapons[1]] === undefined ? null : equippedSkins[slotWeapons[1]], x: camera.position.x, y: camera.position.y, z: camera.position.z }); } catch (e) {}
+          }
+          if (slotWeapons[2] && slotWeapons[2] !== 'classic') {   // 스킨 낀 보조무기(셰리프 등)도 함께 드롭
+            const secKey = slotWeapons[2], secSkin = equippedSkins[secKey];
+            spawnDroppedItem('weapon', secKey, { x: camera.position.x + 0.7, y: camera.position.y, z: camera.position.z + 0.4 }, secSkin);
+            try { broadcastData({ type: 'dropItem', key: secKey, skin: secSkin === undefined ? null : secSkin, x: camera.position.x + 0.7, y: camera.position.y, z: camera.position.z + 0.4 }); } catch (e) {}
           }
           if (myTeam === 'red' && playerHasSpike && !spikeState.planted) {
             playerHasSpike = false;
@@ -9848,7 +9868,7 @@
           const droppedKey = slotWeapons[1];
           const wName = WEAPONS[droppedKey].name;
           const forwardDrop = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)).multiplyScalar(1.4);
-          spawnDroppedItem('weapon', droppedKey, camera.position.clone().add(forwardDrop));
+          spawnDroppedItem('weapon', droppedKey, camera.position.clone().add(forwardDrop), equippedSkins[droppedKey]);
           slotWeapons[1] = null;
           if (roundPurchasedWeapons[1] === droppedKey) roundPurchasedWeapons[1] = null;
           cancelReload();
@@ -9862,7 +9882,7 @@
           const droppedKey = slotWeapons[2];
           const wName = WEAPONS[droppedKey].name;
           const forwardDrop = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)).multiplyScalar(1.4);
-          spawnDroppedItem('weapon', droppedKey, camera.position.clone().add(forwardDrop));
+          spawnDroppedItem('weapon', droppedKey, camera.position.clone().add(forwardDrop), equippedSkins[droppedKey]);
           slotWeapons[2] = 'classic';
           ammoState['classic'] = WEAPONS.classic.magSize;
           if (roundPurchasedWeapons[2] === droppedKey) roundPurchasedWeapons[2] = null;
@@ -10311,24 +10331,24 @@
       for (const b of brawlBots) {
         if (!b.userData.dead && b.userData.team === myTeam) {
           const agLabel = AGENT_MODELS[b.userData.agentKey] ? ` · ${AGENT_MODELS[b.userData.agentKey].name}` : '';
-          list.push({ name: `[아군] ${b.userData.nick}${agLabel}`, pos: b.position, yaw: b.rotation.y, mesh: b, isRemote: false, weaponKey: b.userData.weaponKey || 'vandal' });
+          list.push({ name: `[아군] ${b.userData.nick}${agLabel}`, pos: b.position, yaw: b.rotation.y, mesh: b, isRemote: false, weaponKey: b.userData.weaponKey || 'vandal', skin: b.userData.skin });
         }
       }
       Object.values(remotePlayers).forEach(rp => {
         if (rp.mesh && rp.mesh.visible && rp.team === myTeam) {
-          list.push({ name: `[아군] ${rp.nick}`, pos: rp.mesh.position, yaw: rp.mesh.rotation.y, mesh: rp.mesh, isRemote: true, weaponKey: rp.weaponKey || 'vandal' });
+          list.push({ name: `[아군] ${rp.nick}`, pos: rp.mesh.position, yaw: rp.mesh.rotation.y, mesh: rp.mesh, isRemote: true, weaponKey: rp.weaponKey || 'vandal', skin: rp.weaponSkin });
         }
       });
       // 아군이 다 죽었으면 적군이라도 관전
       if (list.length === 0) {
         for (const b of brawlBots) {
           if (!b.userData.dead) {
-            list.push({ name: `[관전] ${b.userData.nick}`, pos: b.position, yaw: b.rotation.y, mesh: b, isRemote: false, weaponKey: b.userData.weaponKey || 'vandal' });
+            list.push({ name: `[관전] ${b.userData.nick}`, pos: b.position, yaw: b.rotation.y, mesh: b, isRemote: false, weaponKey: b.userData.weaponKey || 'vandal', skin: b.userData.skin });
           }
         }
         Object.values(remotePlayers).forEach(rp => {
           if (rp.mesh && rp.mesh.visible) {
-            list.push({ name: `[관전] ${rp.nick}`, pos: rp.mesh.position, yaw: rp.mesh.rotation.y, mesh: rp.mesh, isRemote: true, weaponKey: rp.weaponKey || 'vandal' });
+            list.push({ name: `[관전] ${rp.nick}`, pos: rp.mesh.position, yaw: rp.mesh.rotation.y, mesh: rp.mesh, isRemote: true, weaponKey: rp.weaponKey || 'vandal', skin: rp.weaponSkin });
           }
         });
       }
@@ -10376,10 +10396,18 @@
 
       // 관전 대상이 들고 있는 총기 모델로 1인칭 뷰모델 교체
       const specWKey = target.weaponKey || 'vandal';
-      if (currentSpectatedWeaponKey !== specWKey) {
-        currentSpectatedWeaponKey = specWKey;
+      const specSkin = (target.skin === undefined || target.skin === null) ? null : target.skin;
+      const specCombo = specWKey + '|' + (specSkin === null ? '' : specSkin);
+      if (currentSpectatedWeaponKey !== specCombo) {
+        currentSpectatedWeaponKey = specCombo;
         while (gunGroup.children.length > 0) gunGroup.remove(gunGroup.children[0]);
-        gunGroup.add(getActiveModelForWeapon(specWKey));
+        {   // 관전 대상의 스킨으로 총 모델 표시 (내 스킨 설정은 건드리지 않고 임시 적용)
+          const hadKey = (specWKey in equippedSkins), prevSk = equippedSkins[specWKey];
+          if (hadKey) equippedSkins[specWKey] = (specSkin === null ? 'default' : specSkin);
+          const specModel = getActiveModelForWeapon(specWKey);
+          if (hadKey) equippedSkins[specWKey] = prevSk;
+          gunGroup.add(specModel);
+        }
         gunGroup.position.set(0.26, -0.22, -0.42);
         gunGroup.rotation.set(0, 0, 0);
       }
@@ -10892,6 +10920,9 @@
       ].forEach(({ m: chaosModel, wKey, sKey }) => {
         if (chaosModel && chaosModel.userData) {
           const cu = chaosModel.userData;
+          if (cu.chaosCoreSphere && cu.chaosCoreSphere.parent && cu.chaosCoreSphere.parent !== chaosModel) {   // 줌(조준) 시 상단 코어 구/링이 시야를 가리지 않도록 숨김
+            cu.chaosCoreSphere.parent.visible = !(typeof zoomLevel !== 'undefined' && zoomLevel > 0 && curKey === wKey);
+          }
           const isChaosBoost = chaosAuraTimer > 0 || (isInspecting && curKey === wKey && sKey === 'chaos');
           const rotSpeed = isChaosBoost ? 4.8 : 1.9;
           if (cu.chaosCoreSphere) {
@@ -10975,6 +11006,7 @@
           yaw: yaw,
           isDead: isDead,
           weaponKey: getCurrentWeaponKey(),
+          skin: (equippedSkins[getCurrentWeaponKey()] === undefined ? null : equippedSkins[getCurrentWeaponKey()]),
           agentKey: myAgent,
           credits: credits
         });
@@ -12306,7 +12338,10 @@
     e.preventDefault();
     e.stopImmediatePropagation();
     if (e.button === 0) {
-      bladeHoldFire = false;   // 연사 불가: 클릭 1회 = 단검 1개
+      bladeHoldFire = false;   // 연사 불가: 클릭 1회 = 단검 1개 (연타해도 일정 간격 필요)
+      const _kt = performance.now();
+      if (_kt - (window.__lastKnifeT || 0) < 500) return;
+      window.__lastKnifeT = _kt;
       throwBladeStormKnives(false);
     } else if (e.button === 2) {
       throwBladeStormKnives(true);
@@ -13075,6 +13110,10 @@
       crestMat
     });
 
+    try {   // 상대 화면에도 불길 벽 표시 + 피해
+      if (typeof broadcastData === 'function') broadcastData({ type: 'phxBlaze', x: startPos.x, y: startPos.y, z: startPos.z, dx: forward.x, dz: forward.z, team: myTeam, nick: (document.getElementById('nickInput') && document.getElementById('nickInput').value) || '플레이어' });
+    } catch (e) {}
+
     renderPhoenixHUD();
   }
 
@@ -13179,6 +13218,47 @@
       }
     }
   };
+
+  // 원격(상대/친구)이 설치한 불길 벽: 내 화면에 표시하고, 적 팀이면 내가 직접 피해를 받음
+  const remoteBlazeWalls = [];
+  window.__phxAddRemoteBlaze = function (m) {
+    const dir = new THREE.Vector3(m.dx, 0, m.dz); if (dir.lengthSq() < 1e-6) return; dir.normalize();
+    const origin = new THREE.Vector3(m.x, m.y, m.z);
+    const grp = new THREE.Group(); scene.add(grp);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 1.35, roughness: 0.4, side: THREE.DoubleSide });
+    const segs = [], height = 2.65;
+    for (let d = 0; d < 16.0; d += 0.8) {
+      const p = origin.clone().addScaledVector(dir, d);
+      let hit = false;
+      if (typeof wallColliders !== 'undefined') {
+        for (const c of wallColliders) {
+          if (p.x > c.minX && p.x < c.maxX && p.z > c.minZ && p.z < c.maxZ && (c.minY || 0) < 1.5 && c.maxY > 1.2) { hit = true; break; }
+        }
+      }
+      if (hit) break;
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(0.42, height, 0.88), mat);
+      seg.position.set(p.x, p.y + height * 0.5, p.z);
+      seg.lookAt(p.clone().add(dir).setY(p.y + height * 0.5));
+      grp.add(seg); segs.push(p);
+    }
+    remoteBlazeWalls.push({ grp, segs, t: 8.0, team: m.team, nick: m.nick, peer: m.peer, tick: 0 });
+  };
+  function tickRemoteBlazeWalls(dt) {
+    for (let i = remoteBlazeWalls.length - 1; i >= 0; i--) {
+      const w = remoteBlazeWalls[i]; w.t -= dt;
+      if (w.t <= 0) { scene.remove(w.grp); remoteBlazeWalls.splice(i, 1); continue; }
+      if (typeof isDead !== 'undefined' && isDead) continue;
+      if (w.team === myTeam) continue;
+      let inside = false;
+      for (const sp of w.segs) {
+        if (Math.hypot(camera.position.x - sp.x, camera.position.z - sp.z) <= 1.25 && Math.abs(camera.position.y - 1.0 - sp.y) <= 2.8) { inside = true; break; }
+      }
+      if (!inside) continue;
+      w.tick -= dt;
+      if (w.tick <= 0) { w.tick = 0.25; takeDamage(40 * 0.25, w.nick, w.team, '불길', false, w.peer, w.segs[0] || null); }
+    }
+  }
+  { const _tickPools = window.__phxTickRemotePools; window.__phxTickRemotePools = function (dt) { _tickPools(dt); tickRemoteBlazeWalls(dt); }; }
 
   // 6. [E] 커브볼 (Curveball): E로 장착(1인칭 화염 구체 표시) 후 좌클릭(왼쪽) / 우클릭(오른쪽) 투척
   function equipCurveball() {
@@ -16942,9 +17022,25 @@
     st.fovKick = isTdf ? 3 : (st.hhHeat > 0 ? 1.5 : 0);
     if (isTdf) sndTDF(); else sndHH();
 
-    if (hits.length > 0 && hits[0].distance <= wallDist + 0.05) {
+    let wallDmgMul = 1, hitOk = false;
+    if (hits.length > 0) {
+      const hd = hits[0].distance;
+      if (hd <= wallDist + 0.05) hitOk = true;
+      else if (!isTdf && typeof wallColliders !== 'undefined' && Array.isArray(wallColliders)) {
+        // 헤드헌터 벽샷: 벽 최대 2겹까지 관통, 피해는 크게 감소
+        const bx = new THREE_.Box3(), hp2 = new THREE_.Vector3();
+        let walls = 0;
+        for (const c of wallColliders) {
+          bx.min.set(c.minX, c.minY ?? 0, c.minZ);
+          bx.max.set(c.maxX, c.maxY ?? 4, c.maxZ);
+          if (ray.ray.intersectBox(bx, hp2) && ray.ray.origin.distanceTo(hp2) < hd - 0.05) walls++;
+        }
+        if (walls <= 2) { hitOk = true; wallDmgMul = 0.3; }
+      }
+    }
+    if (hitOk) {
       end = hits[0].point.clone();
-      applyHit(hits[0], isTdf);
+      applyHit(hits[0], isTdf, wallDmgMul);
     }
     spawnTracer(muzzleW, end, isTdf ? 0xfde047 : 0xffa51f, isTdf ? 0.02 : 0.012);
 
@@ -16953,7 +17049,7 @@
     if (st.zoomed && isTdf) st.zoomed = false;     // 발사하면 줌 해제 (다시 우클릭해야 줌)
   }
 
-  function applyHit(hit, isTdf) {
+  function applyHit(hit, isTdf, dmgMul = 1) {
     let obj = hit.object;
     let ud = obj.userData || {};
     while (obj && !ud.targetType && !ud.botRoot && obj.parent) {
@@ -16964,6 +17060,7 @@
     let dmg;
     if (isTdf) dmg = CFG.X.dmg;
     else dmg = isHead ? CFG.Q.headDmg : CFG.Q.bodyDmg;
+    if (dmgMul !== 1) dmg = Math.max(1, Math.round(dmg * dmgMul));   // 벽샷 피해 감소
     const weaponName = isTdf ? '역작' : ((typeof getSkinLogName === 'function' && getSkinLogName()) || '헤드헌터');
 
     const playHit = () => {
@@ -18274,13 +18371,14 @@
     else if (mapRing) mapRing.visible = false;
   }
   function placeSmoke(x, z) { dropMarks(new T.Vector3(x, 0, z)); }
-  function mapKey() {
-    if (K.held === 'map') { unequip(); return; }
-    if (K.e <= 0) { notice('계략이 없습니다 (재충전 대기 중)', '#ff4655'); return; }
-    equip('map');
-    const fd = new T.Vector3(); camera.getWorldDirection(fd); fd.y = 0; if (fd.lengthSq() > 0) fd.normalize();
-    K.mu = (camera.position.x + fd.x * 12) / 50; K.mv = -(camera.position.z + fd.z * 12) / 50; K.adjusting = false;
-    notice('[좌클릭 누른 채 이동 후 놓기] 위치 지정(최대 2곳) · [우클릭] 한 번에 투하', '#c084fc');
+  function mapKey() {   // E: 전술 지도(화면 고정) 열기 — 다시 E를 누르면 닫힘
+    if (K.mapOpen) { closeMap(); return; }
+    if (usableSmokes() <= 0) { notice('계략이 없습니다 (재충전 대기 중)', '#ff4655'); return; }
+    if (K.held || S.held) unequip();
+    if (typeof setZoom === 'function') { try { setZoom(0); } catch (e) {} }
+    if (typeof isMouseDown !== 'undefined') isMouseDown = false;
+    openMap();
+    notice('[마우스] 커서 이동 · [좌클릭] 위치 찍기(최대 2곳) · [우클릭] 찍은 자리에 투하 · [E] 닫기', '#c084fc');
   }
   function placeAtTarget() {
     const q = K.target || K.aim;
@@ -18362,6 +18460,7 @@
   function closeMap() {
     K.mapOpen = false; K.mapPoint = null;
     if (deadRing) deadRing.visible = false;
+    clearMarks();
     if (mapRing) mapRing.visible = !!(K.target && K.held === 'map');
     if (mapRing && K.target && K.held === 'map') mapRing.position.set(K.target.x, 0.08, K.target.z);
     if (mapOverlay) mapOverlay.style.display = 'none';
@@ -18754,6 +18853,7 @@
             else if (S.drone && S.drone.gid === msg.gid) endDrone('드론이 파괴되었습니다!');
           }
           else if (msg.type === 'naTag') showTag(msg.label || '소바에게 포착됨!');
+          else if (msg.type === 'phxBlaze' && window.__phxAddRemoteBlaze) window.__phxAddRemoteBlaze(Object.assign({ peer: conn.peer }, msg));
           else if (msg.type === 'phxPool' && window.__phxAddRemotePool) window.__phxAddRemotePool(Object.assign({ peer: conn.peer }, msg));
           else if (msg.type === 'dropItem' && typeof currentMap !== 'undefined' && currentMap === 'brawl' && msg.key) spawnDroppedItem('weapon', msg.key, { x: msg.x, y: msg.y, z: msg.z }, (msg.skin === null || msg.skin === undefined) ? undefined : msg.skin);
         });
