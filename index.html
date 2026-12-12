@@ -7386,6 +7386,7 @@
       if (combatAlertTimer > 0) combatAlertTimer -= dt;
 
       const playerHeadPos = camera.position.clone();
+      if (window.__reynaInvisible && window.__reynaInvisible()) playerHeadPos.set(9999, 9999, 9999);   // 레이나 무시: 봇도 못 봄
 
       for (let bIdx = 0; bIdx < brawlBots.length; bIdx++) {
         const bot = brawlBots[bIdx];
@@ -9287,10 +9288,10 @@
             document.getElementById('reloadMsg').style.display = 'none';
             gunGroup.rotation.x = 0;
           } else {
-            reloadTimer = setTimeout(loadOneShell, (w.shellTime || 0.45) * 1000);
+            reloadTimer = setTimeout(loadOneShell, (w.shellTime || 0.45) * 1000 * (window.__reloadMult ? window.__reloadMult() : 1));
           }
         };
-        reloadTimer = setTimeout(loadOneShell, (w.shellTime || 0.45) * 1000);
+        reloadTimer = setTimeout(loadOneShell, (w.shellTime || 0.45) * 1000 * (window.__reloadMult ? window.__reloadMult() : 1));
       } else {
         reloadTimer = setTimeout(() => {
           ammoState[key] = w.magSize;
@@ -9298,7 +9299,7 @@
           document.getElementById('reloadMsg').style.display = 'none';
           gunGroup.rotation.x = 0;
           updateHUD();
-        }, w.reloadTime * 1000);
+        }, w.reloadTime * 1000 * (window.__reloadMult ? window.__reloadMult() : 1));
       }
     }
 
@@ -10022,7 +10023,7 @@
         meleeSlashDuration = isHeavyAttack ? 0.52 : 0.28;
         fireCooldown = isHeavyAttack ? 0.72 : 0.36;
       } else {
-        fireCooldown = wasZoomed ? w.fireRate * 1.15 : w.fireRate;
+        fireCooldown = (wasZoomed ? w.fireRate * 1.15 : w.fireRate) * (window.__fireRateMult ? window.__fireRateMult() : 1);
       }
 
       if (key === 'operator' && wasZoomed) {
@@ -10511,8 +10512,8 @@
         }
       }
 
-      recoilPitchOffset = THREE.MathUtils.lerp(recoilPitchOffset, 0, 8 * dt);
-      recoilYawOffset = THREE.MathUtils.lerp(recoilYawOffset, 0, 8 * dt);
+      recoilPitchOffset = THREE.MathUtils.lerp(recoilPitchOffset, 0, Math.min(1, 8 * dt * (window.__recoilRecoverMult ? window.__recoilRecoverMult() : 1)));
+      recoilYawOffset = THREE.MathUtils.lerp(recoilYawOffset, 0, Math.min(1, 8 * dt * (window.__recoilRecoverMult ? window.__recoilRecoverMult() : 1)));
       aimPunchPitch = THREE.MathUtils.lerp(aimPunchPitch, 0, 7.5 * dt);
       tagSlowMultiplier = THREE.MathUtils.lerp(tagSlowMultiplier, 1.0, 2.2 * dt);
 
@@ -12305,7 +12306,7 @@
     e.preventDefault();
     e.stopImmediatePropagation();
     if (e.button === 0) {
-      bladeHoldFire = true; bladeFireT = 0.11;
+      bladeHoldFire = false;   // 연사 불가: 클릭 1회 = 단검 1개
       throwBladeStormKnives(false);
     } else if (e.button === 2) {
       throwBladeStormKnives(true);
@@ -13998,6 +13999,54 @@
 </script>
 
 <script>
+// 공용 스킬 HUD 키트 (제트/피닉스와 동일한 슬롯형 스킬 UI)
+(function () {
+  const st = document.createElement('style');
+  st.textContent = `
+  .agt-hud{position:fixed;bottom:96px;left:50%;transform:translateX(-50%);display:none;gap:10px;z-index:11;pointer-events:none;font-family:'Segoe UI',sans-serif;--ac:#38bdf8}
+  .agt-slot{background:rgba(15,25,35,.88);border:1px solid #334155;border-bottom:3px solid var(--ac);border-radius:5px;padding:6px 12px;min-width:104px;text-align:center;color:#f8fafc;box-shadow:0 4px 12px rgba(0,0,0,.45);transition:transform .12s,border-color .15s,background .15s}
+  .agt-slot.ready{border-color:var(--ac);background:rgba(15,32,48,.92)}
+  .agt-slot.active{border-color:#facc15;border-bottom-color:#facc15;background:rgba(60,45,10,.94);box-shadow:0 0 16px rgba(250,204,21,.65);transform:translateY(-3px)}
+  .agt-slot.empty{opacity:.5;border-bottom-color:#475569}
+  .agt-slot.ult-ready{border-color:#00ffcc;border-bottom-color:#00ffcc;box-shadow:0 0 14px rgba(0,255,204,.55)}
+  .agt-slot.ult-active{border-color:#ff4655;border-bottom-color:#ff4655;background:rgba(65,16,28,.92);box-shadow:0 0 16px rgba(255,70,85,.7);transform:translateY(-3px)}
+  .agt-key{font-size:11px;font-weight:900;color:var(--ac);letter-spacing:.4px;white-space:nowrap}
+  .agt-lock{color:#ff4655;margin-left:4px}
+  .agt-pips{display:flex;justify-content:center;gap:4px;margin-top:4px;min-height:5px}
+  .agt-pip{width:14px;height:5px;border-radius:2px;background:#334155}
+  .agt-pip.on{background:var(--ac);box-shadow:0 0 6px var(--ac)}
+  .agt-pip.u{width:7px;border-radius:1px}
+  .agt-pip.u.on{background:#00ffcc;box-shadow:0 0 5px #00ffcc}
+  .agt-sub{font-size:10px;color:#94a3b8;margin-top:3px;white-space:nowrap}`;
+  document.head.appendChild(st);
+  window.__agtHud = {
+    ensure(id, accent) {
+      let h = document.getElementById(id);
+      if (!h) {
+        h = document.createElement('div'); h.id = id; h.className = 'agt-hud';
+        h.innerHTML = ['C', 'Q', 'E', 'X'].map(k => `<div class="agt-slot" id="${id}_${k}"></div>`).join('');
+        document.body.appendChild(h);
+      }
+      if (accent) h.style.setProperty('--ac', accent);
+      return h;
+    },
+    show(id, on) { const h = document.getElementById(id); if (h) h.style.display = on ? 'flex' : 'none'; },
+    set(id, k, o) {
+      const el = document.getElementById(id + '_' + k); if (!el) return;
+      let pips = '';
+      if (o.max && o.max > 0 && o.max <= 10) {
+        for (let i = 0; i < o.max; i++) pips += `<div class="agt-pip${o.ult ? ' u' : ''}${i < (o.cur || 0) ? ' on' : ''}"></div>`;
+      }
+      const html = `<div class="agt-key">[${k}] ${o.name}${o.lock ? '<span class="agt-lock">잠금</span>' : ''}</div><div class="agt-pips">${pips}</div><div class="agt-sub">${o.sub || ''}</div>`;
+      const cls = 'agt-slot ' + (o.cls || '');
+      if (el._h !== html) { el.innerHTML = html; el._h = html; }
+      if (el.className !== cls) el.className = cls;
+    }
+  };
+})();
+</script>
+
+<script>
 (function initReynaAndNeonSystems() {
   // =========================================================
   // 1. 공통 유틸리티 및 기존 게임 루프·이동·발사 후킹
@@ -14013,7 +14062,7 @@
   const REYNA_CONFIG = {
     C: { name: '눈총', maxCharges: 2, cost: 250 },
     QE: { name: '포식 / 무시', maxCharges: 2, cost: 200 },
-    X: { name: '여제', maxPoints: 6 }
+    X: { name: '여제', maxPoints: 7 }
   };
 
   const reynaState = {
@@ -14021,6 +14070,7 @@
     qeCharges: 1,
     ultPoints: 0,
     empressActive: false, // 라운드 종료/사망 시까지 무한 지속
+    empressCasting: 0,    // 시전 선딜레이(초)
     dismissTimer: 0,
     devourTimer: 0,
     devourHealLeft: 0,
@@ -14042,7 +14092,7 @@
     },
     stripToE() {
       reynaState.cCharges = 0; reynaState.qeCharges = 1; reynaState.ultPoints = 0;
-      reynaState.empressActive = false;
+      reynaState.empressActive = false; reynaState.empressCasting = 0;
     }
   };
 
@@ -14415,16 +14465,139 @@
   }
 
   // X: 여제 (라운드 종료 또는 사망 시까지 무한 지속)
+  function showReynaUltLine(text, color) {
+    let el = document.getElementById('reynaUltLine');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'reynaUltLine';
+      el.style.cssText = 'position:fixed;top:22%;left:50%;transform:translateX(-50%);z-index:900;pointer-events:none;font-size:38px;font-weight:900;letter-spacing:2px;text-shadow:0 0 18px currentColor,0 3px 8px #000;opacity:0;transition:opacity .25s;font-family:"Segoe UI",sans-serif;';
+      document.body.appendChild(el);
+    }
+    el.textContent = text; el.style.color = color || '#f0abfc'; el.style.opacity = '1';
+    clearTimeout(el._t); el._t = setTimeout(() => { el.style.opacity = '0'; }, 2200);
+  }
+  window.__showReynaUltLine = showReynaUltLine;
+
   function castReynaEmpress() {
     if (isPrepPhase()) {
       showSkillNotice('준비 시간에는 궁극기를 사용할 수 없습니다.', '#ff4655');
       return;
     }
+    if (reynaState.empressActive || reynaState.empressCasting > 0) return;
     if (reynaState.ultPoints < REYNA_CONFIG.X.maxPoints || isDead) return;
     reynaState.ultPoints = 0;
-    reynaState.empressActive = true;
-    showSkillNotice('여제(X) 각성! 라운드 종료 시까지 무한 유지 · 연사/재장전 급증', '#f0abfc');
+    reynaState.empressCasting = 1.0;      // 시전 선딜레이 1초 (양손 교차 모션)
+    if (reynaState.leerEquipped) { try { setReynaLeerEquipped(false); } catch (e) {} }
+    if (typeof gunGroup !== 'undefined') gunGroup.visible = false;
+    ensureReynaDismissHandsViewModel();
+    if (reynaDismissHandsGroup) reynaDismissHandsGroup.visible = true;
+    showReynaUltLine('벌벌 떨어라!', '#f0abfc');   // 아군(본인 포함)에게 출력되는 대사
+    if (typeof broadcastData === 'function') {
+      try { broadcastData({ type: 'reyna_ult', team: (typeof myTeam !== 'undefined' ? myTeam : null) }); } catch (e) {}
+    }
   }
+
+  // ---- 여제 보조 시스템: 버프 배율 / 무시 무적 / 훈련봇 영혼구슬 / 적 붉은 윤곽선 / 네트워크 ----
+  window.__empressOn = () => (typeof myAgent !== 'undefined' && myAgent === 'reyna' && reynaState.empressActive && !isDead);
+  window.__reynaInvisible = () => window.__empressOn() && reynaState.dismissTimer > 0;
+  window.__reloadMult = () => window.__empressOn() ? 0.9 : 1;                      // 재장전 10% 빠르게
+  window.__recoilRecoverMult = () => window.__empressOn() ? 1.1 : 1;               // 반동 회복 10% 빠르게
+  window.__fireRateMult = () => (window.__empressOn() ? 0.9 : 1) * ((typeof neonState !== 'undefined' && neonState.selfConcussTimer > 0) ? 1.5 : 1);
+  if (typeof takeDamage === 'function') {
+    const _tdReyna = window.takeDamage;
+    window.takeDamage = function () {
+      if (window.__reynaInvisible()) return;          // 여제 무시 중 무적
+      return _tdReyna.apply(this, arguments);
+    };
+  }
+  if (typeof fireWeapon === 'function') {
+    const _fwReyna = window.fireWeapon;
+    window.fireWeapon = function () {
+      if (typeof myAgent !== 'undefined' && myAgent === 'reyna' && reynaState.empressCasting > 0) return;
+      return _fwReyna.apply(this, arguments);
+    };
+  }
+  // 사격장 훈련봇을 처치해도 영혼 구슬 생성
+  if (typeof respawnBot === 'function') {
+    const _rbReyna = window.respawnBot;
+    window.respawnBot = function (bot) {
+      try {
+        if (typeof myAgent !== 'undefined' && myAgent === 'reyna' && typeof currentMap !== 'undefined' && currentMap === 'range' &&
+            !isDead && bot && bot.userData && bot.userData.hp <= 0) {
+          const before = reynaState.soulOrbs ? reynaState.soulOrbs.length : null;
+          spawnSoulOrb(bot.position.clone());
+          if (reynaState.empressActive && reynaState.soulOrbs && reynaState.soulOrbs.length) {
+            castReynaDevour(true, reynaState.soulOrbs[reynaState.soulOrbs.length - 1]);
+          }
+        }
+      } catch (e) {}
+      return _rbReyna.apply(this, arguments);
+    };
+  }
+  // 적 붉은 윤곽선
+  function reynaOutlineParts(root) {
+    const parts = [];
+    root.traverse(o => { if (o.isMesh && o.userData && (o.userData.targetType || o.userData.part) && !o.userData.naOutline) parts.push(o); });
+    if (!parts.length) root.traverse(o => { if (o.isMesh && !o.userData.naOutline) parts.push(o); });
+    return parts;
+  }
+  const _reynaOutlined = new Set();
+  function reynaSetOutline(root, on) {
+    if (!root) return;
+    if (!root.userData._reynaOL) {
+      if (!on) return;
+      const mat = new THREE.MeshBasicMaterial({ color: 0xff2030, side: THREE.BackSide, transparent: true, opacity: 0.95, depthWrite: false });
+      const list = [];
+      for (const hb of reynaOutlineParts(root)) {
+        const m = new THREE.Mesh(hb.geometry, mat);
+        m.scale.setScalar(1.09); m.renderOrder = 997; m.userData.naOutline = true; m.visible = false;
+        hb.add(m); list.push(m);
+      }
+      root.userData._reynaOL = list;
+    }
+    root.userData._reynaOL.forEach(m => { m.visible = on; });
+    if (on) _reynaOutlined.add(root); else _reynaOutlined.delete(root);
+  }
+  function updateReynaEmpressOutlines() {
+    const on = window.__empressOn();
+    const want = new Set();
+    if (on) {
+      try {
+        if (currentMap === 'brawl' && typeof brawlBots !== 'undefined') brawlBots.forEach(b => { if (b && b.visible !== false && b.userData && b.userData.team !== myTeam && !(b.userData.hp <= 0)) want.add(b); });
+        if (typeof remotePlayers !== 'undefined') Object.values(remotePlayers).forEach(rp => { if (rp && rp.mesh && rp.mesh.visible !== false && rp.team !== myTeam && !rp.isDead) want.add(rp.mesh); });
+        if (currentMap === 'range' && typeof bots !== 'undefined') bots.forEach(b => { if (b && b.visible !== false) want.add(b); });
+      } catch (e) {}
+    }
+    _reynaOutlined.forEach(r => { if (!want.has(r)) reynaSetOutline(r, false); });
+    want.forEach(r => { if (!_reynaOutlined.has(r)) reynaSetOutline(r, true); });
+  }
+  // 다른 플레이어의 시전 대사 / 무시 투명화 수신
+  if (typeof setupConnection === 'function') {
+    const _setupReyna = window.setupConnection;
+    window.setupConnection = function (conn) {
+      try {
+        conn.on('data', (msg) => {
+          if (!msg) return;
+          if (msg.type === 'reyna_ult') {
+            const ally = (msg.team && typeof myTeam !== 'undefined') ? msg.team === myTeam : false;
+            showReynaUltLine(ally ? '벌벌 떨어라!' : '사냥 시작이다!', ally ? '#f0abfc' : '#ff4655');
+          } else if (msg.type === 'reyna_dismiss' && typeof remotePlayers !== 'undefined') {
+            const rp = remotePlayers[conn.peer];
+            if (rp && rp.mesh && rp.team !== myTeam && msg.invis) {
+              rp.mesh.visible = false;
+              clearTimeout(rp._dmT); rp._dmT = setTimeout(() => { if (rp.mesh && !rp.isDead) rp.mesh.visible = true; }, (msg.duration || 2) * 1000);
+            }
+          }
+        });
+      } catch (e) {}
+      return _setupReyna.apply(this, arguments);
+    };
+  }
+  // 시전 중 사격 차단
+  document.addEventListener('mousedown', (e) => {
+    if (typeof myAgent !== 'undefined' && myAgent === 'reyna' && reynaState.empressCasting > 0 && e.button === 0) {
+      e.preventDefault(); e.stopImmediatePropagation();
+    }
+  }, true);
 
   // =========================================================
   // 3. 네온 (NEON) 시스템 (궁극기 8포인트)
@@ -14747,6 +14920,7 @@
       };
       if (typeof brawlBots !== 'undefined') brawlBots.forEach(hit);
       if (typeof window.practiceBots !== 'undefined' && Array.isArray(window.practiceBots)) window.practiceBots.forEach(hit);
+      if (typeof currentMap !== 'undefined' && currentMap === 'range' && typeof bots !== 'undefined') bots.forEach(hit);
       if (typeof isDead !== 'undefined' && !isDead && Math.hypot(camera.position.x - marker.pos.x, camera.position.z - marker.pos.z) <= RADIUS) {
         neonState.selfConcussTimer = 2.5;
       }
@@ -15114,23 +15288,14 @@
       });
     }
 
-    if (!document.getElementById('reynaNeonBottomHud')) {
-      const hud = document.createElement('div');
-      hud.id = 'reynaNeonBottomHud';
-      hud.style.cssText = 'position:fixed; bottom:24px; left:50%; transform:translateX(-50%); display:none; flex-direction:column; align-items:center; gap:6px; z-index:500; pointer-events:none;';
-      hud.innerHTML = `
-        <div id="neonBatteryWrap" style="width:240px; height:8px; background:rgba(15,25,35,0.85); border:1px solid #38bdf8; border-radius:4px; overflow:hidden; display:none;">
-          <div id="neonBatteryFill" style="width:100%; height:100%; background:linear-gradient(90deg,#0284c7,#22d3ee);"></div>
-        </div>
-        <div style="display:flex; gap:10px; background:rgba(15,25,35,0.88); padding:8px 16px; border-bottom:3px solid #38bdf8; border-radius:4px; color:#fff; font-size:12px; text-align:center;">
-          <div id="rnHudC" style="min-width:74px;"></div>
-          <div id="rnHudQ" style="min-width:74px;"></div>
-          <div id="rnHudE" style="min-width:74px;"></div>
-          <div id="rnHudX" style="min-width:82px;"></div>
-        </div>
-      `;
-      document.body.appendChild(hud);
+    if (!document.getElementById('neonBatteryWrap')) {
+      const nb = document.createElement('div');
+      nb.id = 'neonBatteryWrap';
+      nb.style.cssText = 'position:fixed; bottom:164px; left:50%; transform:translateX(-50%); width:240px; height:8px; background:rgba(15,25,35,0.85); border:1px solid #38bdf8; border-radius:4px; overflow:hidden; display:none; z-index:11; pointer-events:none;';
+      nb.innerHTML = '<div id="neonBatteryFill" style="width:100%; height:100%; background:linear-gradient(90deg,#0284c7,#22d3ee);"></div>';
+      document.body.appendChild(nb);
     }
+    window.__agtHud.ensure('rnAgtHud', '#e879f9');
   }
 
   function renderReynaNeonUI() {
@@ -15139,39 +15304,45 @@
     const isReyna = agent === 'reyna';
     const isNeon = agent === 'neon';
     const shopBar = document.getElementById('reynaNeonShopBar');
-    const bottomHud = document.getElementById('reynaNeonBottomHud');
+    const bottomHud = document.getElementById('rnAgtHud');
+    const nbWrap = document.getElementById('neonBatteryWrap');
 
     if (!isReyna && !isNeon) {
       if (shopBar) shopBar.style.display = 'none';
       if (bottomHud) bottomHud.style.display = 'none';
+      if (nbWrap) nbWrap.style.display = 'none';
       return;
     }
 
     if (shopBar) shopBar.style.display = 'grid';
     if (bottomHud) bottomHud.style.display = 'flex';
-    const lockTag = isPrepPhase() ? ' <span style="color:#ff4655;">[잠금]</span>' : '';
+    const lockTag = '';
+    const lockOn = isPrepPhase();
+    const H = window.__agtHud;
+    H.ensure('rnAgtHud', isReyna ? '#e879f9' : '#22d3ee');
 
     if (isReyna) {
-      document.getElementById('neonBatteryWrap').style.display = 'none';
+      nbWrap.style.display = 'none';
       document.getElementById('rnShopCTitle').innerText = `C 눈총 (${reynaState.cCharges}/2)`;
       document.getElementById('rnShopCDesc').innerText = '250 ¤ · 벽 관통 시야 차단 눈 구체';
       document.getElementById('rnShopQTitle').innerText = `Q/E 영혼 충전 (${reynaState.qeCharges}/2)`;
       document.getElementById('rnShopQDesc').innerText = '200 ¤ · 포식(광선 회복)/무시(즉시 흡수)';
       document.getElementById('rnShopETitle').innerText = `E 무시 (Q와 충전 공유)`;
       document.getElementById('rnShopEDesc').innerText = '구슬 활성 시 방향 무관 즉시 발동';
-      document.getElementById('rnShopXTitle').innerText = `X 여제 (${reynaState.ultPoints}/6 pt)`;
-      document.getElementById('rnShopXDesc').innerText = '라운드 무한 지속 / 연사·재장전 급증 / 자동 포식';
+      document.getElementById('rnShopXTitle').innerText = `X 여제 (${reynaState.ultPoints}/7 pt)`;
+      document.getElementById('rnShopXDesc').innerText = '시전 1초 · 사망/라운드 종료까지 무제한 · 사격/재장전/반동 회복 +10% · 포식 자동 · 무시 무적+투명 · 적 붉은 윤곽선';
 
       const qOrbReady = getLookedAtSoulOrb() !== null;
       const eOrbReady = getAnyActiveSoulOrb() !== null;
       const qColor = (reynaState.qeCharges > 0 && qOrbReady && !isPrepPhase()) ? '#e879f9' : '#64748b';
       const eColor = (reynaState.qeCharges > 0 && eOrbReady && !isPrepPhase()) ? '#d946ef' : '#64748b';
-      document.getElementById('rnHudC').innerHTML = `<div style="color:#e879f9;font-weight:bold;">[C] 눈총${lockTag}</div><div>${reynaState.cCharges} / 2</div>`;
-      document.getElementById('rnHudQ').innerHTML = `<div style="color:${qColor};font-weight:bold;">[Q] 포식</div><div>${reynaState.qeCharges} / 2</div>`;
-      document.getElementById('rnHudE').innerHTML = `<div style="color:${eColor};font-weight:bold;">[E] 무시</div><div>${reynaState.qeCharges} / 2</div>`;
-      document.getElementById('rnHudX').innerHTML = `<div style="color:#f0abfc;font-weight:bold;">[X] 여제${lockTag}</div><div>${reynaState.empressActive ? 'ACTIVE ∞' : reynaState.ultPoints + ' / 6'}</div>`;
+      const rs = reynaState, rmax = REYNA_CONFIG.X.maxPoints;
+      H.set('rnAgtHud', 'C', { name: '눈총', lock: lockOn, cur: rs.cCharges, max: 2, sub: `${rs.cCharges} / 2`, cls: rs.leerEquipped ? 'active' : (rs.cCharges > 0 ? 'ready' : 'empty') });
+      H.set('rnAgtHud', 'Q', { name: '포식', cur: rs.qeCharges, max: 2, sub: rs.devourOrb ? '흡수 중' : `${rs.qeCharges} / 2`, cls: rs.devourOrb ? 'active' : ((rs.qeCharges > 0 && qOrbReady && !isPrepPhase()) ? 'ready' : 'empty') });
+      H.set('rnAgtHud', 'E', { name: '무시', cur: rs.qeCharges, max: 2, sub: rs.dismissTimer > 0 ? `무시 ${rs.dismissTimer.toFixed(1)}s` : (rs.empressActive ? '여제 · 투명' : `${rs.qeCharges} / 2`), cls: rs.dismissTimer > 0 ? 'active' : ((rs.qeCharges > 0 && eOrbReady && !isPrepPhase()) ? 'ready' : 'empty') });
+      H.set('rnAgtHud', 'X', { name: '여제', lock: lockOn, ult: true, cur: rs.ultPoints, max: rmax, sub: rs.empressCasting > 0 ? '시전 중…' : (rs.empressActive ? 'ACTIVE ∞' : (rs.ultPoints >= rmax ? '준비 완료 [X]' : `${rs.ultPoints} / ${rmax} PT`)), cls: (rs.empressActive || rs.empressCasting > 0) ? 'ult-active' : (rs.ultPoints >= rmax ? 'ult-ready' : '') });
     } else if (isNeon) {
-      document.getElementById('neonBatteryWrap').style.display = 'block';
+      nbWrap.style.display = 'block';
       const _nbFill = document.getElementById('neonBatteryFill');
       _nbFill.style.width = `${Math.round(neonState.battery)}%`;
       _nbFill.style.background = (neonState.slidesRemaining > 0)
@@ -15186,10 +15357,11 @@
       document.getElementById('rnShopXTitle').innerText = `X 오버드라이브 (${neonState.ultPoints}/8 pt)`;
       document.getElementById('rnShopXDesc').innerText = '손끝 번개 광선(초당 10연타) · 킬 시 배터리 100%';
 
-      document.getElementById('rnHudC').innerHTML = `<div style="color:#38bdf8;font-weight:bold;">[C] 추월차선${lockTag}</div><div>${neonState.cCharges} / 1</div>`;
-      document.getElementById('rnHudQ').innerHTML = `<div style="color:#22d3ee;font-weight:bold;">[Q] 릴레이${lockTag}</div><div>${neonState.qCharges} / 1</div>`;
-      document.getElementById('rnHudE').innerHTML = `<div style="color:${neonState.highGearActive ? '#22d3ee' : '#94a3b8'};font-weight:bold;">[E] 고속기어</div><div>${Math.round(neonState.battery)}% · 슬라이드:${neonState.slidesRemaining}</div>`;
-      document.getElementById('rnHudX').innerHTML = `<div style="color:#38bdf8;font-weight:bold;">[X] 오버드라이브${lockTag}</div><div>${neonState.overdriveActive ? 'ACTIVE · 게이지 ' + Math.round(neonState.battery) + '% · 탄 ' + Math.floor(neonState.overdriveAmmo) + '/40' : neonState.ultPoints + ' / 8'}</div>`;
+      const ns = neonState, nmax = NEON_CONFIG.X.maxPoints;
+      H.set('rnAgtHud', 'C', { name: '추월차선', lock: lockOn, cur: ns.cCharges, max: 1, sub: `${ns.cCharges} / 1`, cls: ns.cCharges > 0 ? 'ready' : 'empty' });
+      H.set('rnAgtHud', 'Q', { name: '릴레이 볼트', lock: lockOn, cur: ns.qCharges, max: 1, sub: ns.throwLock > 0 ? '재장착 중' : `${ns.qCharges} / 1`, cls: ns.qCharges > 0 ? 'ready' : 'empty' });
+      H.set('rnAgtHud', 'E', { name: '고속기어', cur: Math.round(ns.battery / 25), max: 4, sub: `${Math.round(ns.battery)}% · 슬라이드 ${ns.slidesRemaining}`, cls: ns.highGearActive ? 'active' : 'ready' });
+      H.set('rnAgtHud', 'X', { name: '오버드라이브', lock: lockOn, ult: true, cur: ns.ultPoints, max: nmax, sub: ns.overdriveActive ? `ACTIVE · ${Math.round(ns.battery)}%` : (ns.ultPoints >= nmax ? '준비 완료 [X]' : `${ns.ultPoints} / ${nmax} PT`), cls: ns.overdriveActive ? 'ult-active' : (ns.ultPoints >= nmax ? 'ult-ready' : '') });
     }
   }
 
@@ -15280,7 +15452,7 @@
       if (reynaState.lastRoundNum !== roundNumber) {
         reynaState.lastRoundNum = roundNumber;
         reynaState.qeCharges = Math.max(1, reynaState.qeCharges);
-        reynaState.empressActive = false;
+        reynaState.empressActive = false; reynaState.empressCasting = 0;
         reynaState.dismissTimer = 0;
         clearReynaDevourTether(true);
         if (reynaState.leerEquipped) setReynaLeerEquipped(false);
@@ -15301,6 +15473,7 @@
     // 사망 시 궁극기/테더 해제
     if (typeof isDead !== 'undefined' && isDead) {
       if (reynaState.empressActive) reynaState.empressActive = false;
+      reynaState.empressCasting = 0;
       if (reynaState.devourBeam || reynaState.devourTimer > 0) clearReynaDevourTether(false);
       if (neonState.overdriveActive) neonState.overdriveActive = false;
       if (neonState.highGearActive) neonState.highGearActive = false;
@@ -15347,7 +15520,38 @@
     }
 
     // 레이나 여제(X) 보라·검정 화면 테두리 오버레이 유지
+    // 여제 시전 선딜레이(1초) - 양손 교차 모션 후 발동
+    if (reynaState.empressCasting > 0) {
+      if (isDead || myAgent !== 'reyna') {
+        reynaState.empressCasting = 0;
+        if (reynaDismissHandsGroup) reynaDismissHandsGroup.visible = false;
+      } else {
+        reynaState.empressCasting = Math.max(0, reynaState.empressCasting - dt);
+        const k = 1 - reynaState.empressCasting;
+        if (typeof gunGroup !== 'undefined') gunGroup.visible = false;
+        ensureReynaDismissHandsViewModel();
+        if (reynaDismissHandsGroup) {
+          reynaDismissHandsGroup.visible = true;
+          reynaDismissHandsGroup.children.forEach((arm, i) => {
+            const side = i === 0 ? -1 : 1;
+            arm.position.x = side * 0.25 * (1 - 0.85 * k);
+            arm.rotation.y = -side * 0.18 + side * 1.3 * k;
+          });
+          reynaDismissAuras.forEach((m, idx) => { m.rotation.y += dt * (idx % 2 === 0 ? 6 : -8); m.rotation.z += dt * 4; });
+        }
+        if (reynaState.empressCasting <= 0) {
+          reynaState.empressActive = true;
+          if (reynaDismissHandsGroup) {
+            reynaDismissHandsGroup.children.forEach((arm, i) => { const side = i === 0 ? -1 : 1; arm.position.x = side * 0.25; arm.rotation.y = -side * 0.18; });
+            reynaDismissHandsGroup.visible = false;
+          }
+          if (typeof gunGroup !== 'undefined') gunGroup.visible = true;
+          showSkillNotice('여제(X) 발동! 사망/라운드 종료 시까지 유지', '#f0abfc');
+        }
+      }
+    }
     empressOverlay.style.display = (myAgent === 'reyna' && reynaState.empressActive && !isDead) ? 'block' : 'none';
+    updateReynaEmpressOutlines();
 
     // 레이나 무시(E) 상태 및 1인칭 양손 뷰모델 업데이트
     if (reynaState.dismissTimer > 0) {
@@ -15368,7 +15572,7 @@
       }
     } else {
       dismissOverlay.style.display = 'none';
-      if (reynaDismissHandsGroup && reynaDismissHandsGroup.visible) {
+      if (reynaDismissHandsGroup && reynaDismissHandsGroup.visible && !(reynaState.empressCasting > 0)) {
         endReynaDismissEarly();
       }
     }
@@ -15381,7 +15585,7 @@
         const camPos = new THREE.Vector3();
         camera.getWorldPosition(camPos);
         const wallBlocked = isSegmentBlockedByWall(camPos, reynaState.devourOrb.mesh.position);
-        if (!orbAlive || wallBlocked) {
+        if (!orbAlive || (wallBlocked && !reynaState.empressActive)) {
           connectionValid = false;
           clearReynaDevourTether(!orbAlive);
           showSkillNotice(wallBlocked ? '벽에 시야가 가로막혀 포식(Q) 연결이 끊어졌습니다!' : '영혼 구슬이 소멸하여 포식(Q)이 중단되었습니다.', '#c084fc');
@@ -15587,7 +15791,7 @@
     } else {
       if (odHandData && odHandData.handGrp.visible) odHandData.handGrp.visible = false;
       if (sprintData && sprintData.armsGrp.visible) sprintData.armsGrp.visible = false;
-      const _hideGunInAgentLoop = (myAgent === 'reyna' && (reynaState.leerEquipped || reynaState.dismissTimer > 0)) ||
+      const _hideGunInAgentLoop = (myAgent === 'reyna' && (reynaState.leerEquipped || reynaState.dismissTimer > 0 || reynaState.empressCasting > 0)) ||
         (myAgent === 'neon' && neonState.throwLock > 0) ||
         (typeof window.__phoenixHidesGun === 'function' && window.__phoenixHidesGun()) ||
         (typeof window.__jettBladeHeld === 'function' && window.__jettBladeHeld());
@@ -15745,6 +15949,8 @@
 
     if (neonState.throwLock > 0) neonState.throwLock = Math.max(0, neonState.throwLock - dt);
     concussOverlay.style.display = neonState.selfConcussTimer > 0 ? 'block' : 'none';
+    if (neonState.selfConcussTimer > 0 && !isDead) { camera.rotation.z = Math.sin(performance.now() * 0.035) * 0.035; neonState._shaking = true; }   // 시야 흔들림
+    else if (neonState._shaking) { camera.rotation.z = 0; neonState._shaking = false; }
     if (neonState.selfConcussTimer > 0) neonState.selfConcussTimer = Math.max(0, neonState.selfConcussTimer - dt);
 
     renderReynaNeonUI();
@@ -16893,13 +17099,7 @@
         if (st.hhAmmo > 0) { st.hhAmmo--; credAdd(CFG.Q.costPerBullet); }
       });
     }
-    if (!document.getElementById('chamberBottomHud')) {
-      const hud = document.createElement('div');
-      hud.id = 'chamberBottomHud';
-      hud.style.cssText = 'position:fixed; bottom:24px; left:50%; transform:translateX(-50%); display:none; gap:10px; background:rgba(15,25,35,0.88); padding:8px 16px; border-bottom:3px solid #fbbf24; border-radius:4px; color:#fff; font-size:12px; text-align:center; z-index:500; pointer-events:none;';
-      hud.innerHTML = '<div id="chHudC" style="min-width:78px;"></div><div id="chHudQ" style="min-width:78px;"></div><div id="chHudE" style="min-width:90px;"></div><div id="chHudX" style="min-width:90px;"></div>';
-      document.body.appendChild(hud);
-    }
+    window.__agtHud.ensure('chamberBottomHud', '#fbbf24');
   }
 
   function renderUI() {
@@ -16921,10 +17121,12 @@
     set('chShopXT', `X 역작 (${st.ultPoints}/${CFG.X.maxPoints} pt)`);
     set('chShopXD', '전용 스나이퍼 5발 · 우클릭 줌 · 부위 불문 150 즉사 · 사망 지점 둔화 장판');
     const rdvTxt = st.anchor ? (st.rdvCooldown > 0 ? '설치됨 ' + Math.ceil(st.rdvCooldown) + 's' : '설치됨') : (st.rdvCooldown > 0 ? Math.ceil(st.rdvCooldown) + 's' : '준비');
-    set('chHudC', `<div style="color:#fbbf24;font-weight:bold;">[C] 트레이드마크</div><div>${st.cCharges} / ${CFG.C.maxCharges}</div>`);
-    set('chHudQ', `<div style="color:${st.held === 'headhunter' ? '#ff9a1f' : '#fbbf24'};font-weight:bold;">[Q] 헤드헌터</div><div>${st.hhAmmo} / ${CFG.Q.maxAmmo}</div>`);
-    set('chHudE', `<div style="color:${st.anchor ? '#fde047' : '#fbbf24'};font-weight:bold;">[E] 랑데부</div><div>${rdvTxt}</div>`);
-    set('chHudX', `<div style="color:#fde047;font-weight:bold;">[X] 역작${lock}</div><div>${st.ultActive ? 'ACTIVE · ' + st.tdfAmmo + '발' : st.ultPoints + ' / ' + CFG.X.maxPoints}</div>`);
+    const _H = window.__agtHud, _lock = isPrep();
+    _H.ensure('chamberBottomHud', '#fbbf24');
+    _H.set('chamberBottomHud', 'C', { name: '트레이드마크', lock: _lock, cur: st.cCharges, max: CFG.C.maxCharges, sub: `${st.cCharges} / ${CFG.C.maxCharges}`, cls: st.cCharges > 0 ? 'ready' : 'empty' });
+    _H.set('chamberBottomHud', 'Q', { name: '헤드헌터', cur: Math.min(st.hhAmmo, CFG.Q.maxAmmo), max: CFG.Q.maxAmmo, sub: `${st.hhAmmo} / ${CFG.Q.maxAmmo}발`, cls: st.held === 'headhunter' ? 'active' : (st.hhAmmo > 0 ? 'ready' : 'empty') });
+    _H.set('chamberBottomHud', 'E', { name: '랑데부', cur: (st.anchor || st.rdvCooldown > 0) ? 0 : 1, max: 1, sub: rdvTxt, cls: st.anchor ? 'active' : (st.rdvCooldown > 0 ? 'empty' : 'ready') });
+    _H.set('chamberBottomHud', 'X', { name: '역작', lock: _lock, ult: true, cur: st.ultPoints, max: CFG.X.maxPoints, sub: st.ultActive ? 'ACTIVE · ' + st.tdfAmmo + '발' : (st.ultPoints >= CFG.X.maxPoints ? '준비 완료 [X]' : st.ultPoints + ' / ' + CFG.X.maxPoints + ' PT'), cls: st.ultActive ? 'ult-active' : (st.ultPoints >= CFG.X.maxPoints ? 'ult-ready' : '') });
   }
 
   // ---------- 둔화(플레이어 본인) ----------
@@ -17214,7 +17416,7 @@
     clove: {
       C: { cost: 200, max: 1, window: 10, dur: 8, hp: 50, speed: 1.6 },
       Q: { cost: 250, max: 1, radius: 8.5, dur: 5.5, fuse: 1.7 },
-      E: { max: 2, extra: 150, recharge: 30, radius: 5.4, life: 14 },
+      E: { max: 2, extra: 150, recharge: 40, radius: 5.4, life: 13.5, deadLife: 4, deadMax: 1, deadRange: 30 },
       X: { max: 8, window: 2, invuln: 2, prove: 12 }
     }
   };
@@ -17230,7 +17432,7 @@
     held: null, fireT: 0,
     pickWin: 0, boostT: 0,
     orbs: [], smokes: [], fx: [],
-    mapOpen: false, curX: 0, curY: 0, mapPoint: null,
+    marks: [], deadUsed: 0, mapOpen: false, curX: 0, curY: 0, mapPoint: null,
     wasDead: false, deathAt: 0, deathPos: new T.Vector3(), lastPos: new T.Vector3(0, 2, 0),
     revInv: 0, proving: false, proveT: 0, proveKills: 0, assistFlag: false,
     assistWatch: [], savedStreak: 0, savedRoundKills: 0, target: null, ignoreSmoke: false, bonus: 0, mu: 0, mv: 0, adjusting: false
@@ -17558,7 +17760,7 @@
     const had = S.held || K.held;
     S.held = null; S.charging = false; S.charge = 0; S.ultCharge = 0; K.held = null;
     if (K.mapOpen) closeMap();
-    K.target = null; if (mapRing) mapRing.visible = false;
+    K.target = null; if (mapRing) mapRing.visible = false; clearMarks();
     allViewsHidden();
     const cross = document.getElementById('crosshair'); if (cross) cross.style.display = 'block';
     if (had) restoreGun();
@@ -18012,7 +18214,7 @@
   }
 
   // ----- 계략(연막) -----
-  function makeSmoke(x, z, silent) {
+  function makeSmoke(x, z, silent, lifeOverride) {
     const C = CFG.clove.E, R = C.radius;
     const g = new T.Group();
     const smat = new T.MeshLambertMaterial({ color: 0x9333ea, emissive: 0x4c1d95, emissiveIntensity: 0.8, side: T.DoubleSide });
@@ -18025,33 +18227,65 @@
     const ground = new T.Mesh(new T.CircleGeometry(R * 1.05, 28), new T.MeshBasicMaterial({ color: 0x6d28d9, side: T.DoubleSide }));
     ground.rotation.x = -Math.PI / 2; ground.position.y = 0.02; g.add(ground);
     g.position.set(x, 0, z); g.scale.setScalar(0.05); scene.add(g);
-    K.smokes.push({ x, z, r: R, t: 0, life: C.life, mesh: g, scale: 0.05 });
+    K.smokes.push({ x, z, r: R, t: 0, life: lifeOverride || C.life, mesh: g, scale: 0.05 });
     if (!silent) beep(180, 0.5, 'sawtooth', 0.1, 90);
   }
-  function placeSmoke(x, z) {
-    if (K.e <= 0) { notice('계략이 없습니다', '#ff4655'); return; }
-    if (isPrep()) { notice('준비 시간에는 사용할 수 없습니다.', '#ff4655'); return; }
-    makeSmoke(x, z, false);
-    sendNet({ type: 'naSmoke', x, z });
+  const markRings = []; let deadRing = null;
+  function usableSmokes() { return dead() ? Math.max(0, Math.min(K.e, CFG.clove.E.deadMax - K.deadUsed)) : K.e; }
+  function clampToDeathRange(p) {
+    if (!dead()) return p;
+    const R = CFG.clove.E.deadRange, dx = p.x - K.deathPos.x, dz = p.z - K.deathPos.z, d = Math.hypot(dx, dz);
+    if (d > R) { p.x = K.deathPos.x + dx / d * R; p.z = K.deathPos.z + dz / d * R; }
+    return p;
+  }
+  function refreshMarkRings() {
+    while (markRings.length < K.marks.length) {
+      const r = new T.Mesh(new T.RingGeometry(CFG.clove.E.radius - 0.4, CFG.clove.E.radius, 40), new T.MeshBasicMaterial({ color: 0xc084fc, side: T.DoubleSide, transparent: true, opacity: 0.95 }));
+      r.rotation.x = -Math.PI / 2; scene.add(r); markRings.push(r);
+    }
+    markRings.forEach((r, i) => { if (i < K.marks.length) { r.visible = true; r.position.set(K.marks[i].x, 0.1, K.marks[i].z); } else r.visible = false; });
+  }
+  function clearMarks() { K.marks = []; refreshMarkRings(); }
+  function addMark(p0) {   // 최대 2곳(보유 개수만큼)까지 위치 지정
+    const cap = usableSmokes();
+    if (cap <= 0) { notice(dead() ? '사망 후에는 연막을 1개까지만 사용할 수 있습니다' : '계략이 없습니다 (재충전 대기 중)', '#ff4655'); return; }
+    const p = clampToDeathRange(p0.clone()); p.y = 0;
+    if (K.marks.length >= cap) K.marks[K.marks.length - 1] = p; else K.marks.push(p);
+    refreshMarkRings();
+    notice(`위치 지정 ${K.marks.length}/${cap} — [우클릭]으로 투하`, '#c084fc');
+  }
+  function spawnSmokeNow(x, z) {
+    const life = dead() ? CFG.clove.E.deadLife : CFG.clove.E.life;   // 사망 후엔 4초
+    makeSmoke(x, z, false, life);
+    sendNet({ type: 'naSmoke', x, z, life });
     K.e--; if (K.eCd <= 0) K.eCd = CFG.clove.E.recharge;
-    K.target = null;
-    notice(`연막 설치 (남은 계략 ${K.e})`, '#c084fc');
+    if (dead()) K.deadUsed++;
+  }
+  function dropMarks(fallback) {   // 지정한 위치(들)에 한 번에 투하
+    if (isPrep()) { notice('준비 시간에는 사용할 수 없습니다.', '#ff4655'); return; }
+    if (!K.marks.length && fallback) addMark(fallback);
+    if (!K.marks.length) return;
+    let n = 0;
+    for (const m of K.marks.slice()) { if (usableSmokes() <= 0) break; spawnSmokeNow(m.x, m.z); n++; }
+    clearMarks(); K.target = null;
+    if (n) notice(`연막 ${n}곳 투하 (남은 계략 ${K.e})`, '#c084fc');
     closeMap();
     if (K.e <= 0 && K.held === 'map') unequip();
     else if (mapRing) mapRing.visible = false;
   }
+  function placeSmoke(x, z) { dropMarks(new T.Vector3(x, 0, z)); }
   function mapKey() {
     if (K.held === 'map') { unequip(); return; }
     if (K.e <= 0) { notice('계략이 없습니다 (재충전 대기 중)', '#ff4655'); return; }
     equip('map');
     const fd = new T.Vector3(); camera.getWorldDirection(fd); fd.y = 0; if (fd.lengthSq() > 0) fd.normalize();
     K.mu = (camera.position.x + fd.x * 12) / 50; K.mv = -(camera.position.z + fd.z * 12) / 50; K.adjusting = false;
-    notice('[좌클릭 누른 채 마우스 이동] 위치 조정 · [우클릭] 연막 설치', '#c084fc');
+    notice('[좌클릭 누른 채 이동 후 놓기] 위치 지정(최대 2곳) · [우클릭] 한 번에 투하', '#c084fc');
   }
   function placeAtTarget() {
     const q = K.target || K.aim;
-    if (!q) { notice('바닥을 조준하세요', '#ff4655'); return; }
-    placeSmoke(q.x, q.z);
+    if (!q && !K.marks.length) { notice('바닥을 조준하세요', '#ff4655'); return; }
+    dropMarks(q);
   }
   function ensureRing() {
     if (!mapRing) { mapRing = new T.Mesh(new T.RingGeometry(CFG.clove.E.radius - 0.4, CFG.clove.E.radius, 40), new T.MeshBasicMaterial({ color: 0xe9d5ff, side: T.DoubleSide, transparent: true, opacity: 0.9 })); mapRing.rotation.x = -Math.PI / 2; mapRing.position.y = 0.08; scene.add(mapRing); }
@@ -18109,20 +18343,25 @@
     mapOverlay = document.createElement('div');
     mapOverlay.id = 'naMapOverlay';
     mapOverlay.style.cssText = 'position:fixed; inset:0; z-index:845; pointer-events:none; display:none; border:4px solid #a855f7; box-sizing:border-box;';
-    mapOverlay.innerHTML = '<div style="position:absolute;top:14px;left:50%;transform:translateX(-50%);background:rgba(30,10,60,0.85);color:#e9d5ff;padding:8px 18px;font-weight:bold;border-radius:4px;">계략 — 좌클릭: 위치 지정 · 우클릭: 바로 설치 · E: 닫기 <span id="naMapCnt"></span></div><div id="naMapCursor" style="position:absolute;width:46px;height:46px;margin:-23px 0 0 -23px;border:3px solid #e9d5ff;border-radius:50%;box-shadow:0 0 12px #a855f7;"><div style="position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;background:#e9d5ff;border-radius:50%;"></div></div>';
+    mapOverlay.innerHTML = '<div style="position:absolute;top:14px;left:50%;transform:translateX(-50%);background:rgba(30,10,60,0.85);color:#e9d5ff;padding:8px 18px;font-weight:bold;border-radius:4px;">계략 — 좌클릭: 위치 지정(최대 2곳) · 우클릭: 투하 · E: 닫기 <span id="naMapCnt"></span></div><div id="naMapCursor" style="position:absolute;width:46px;height:46px;margin:-23px 0 0 -23px;border:3px solid #e9d5ff;border-radius:50%;box-shadow:0 0 12px #a855f7;"><div style="position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;background:#e9d5ff;border-radius:50%;"></div></div>';
     document.body.appendChild(mapOverlay);
     return mapOverlay;
   }
   function openMap() {
-    if (K.e <= 0) { notice('계략이 없습니다 (재충전 대기 중)', '#ff4655'); return; }
+    if (usableSmokes() <= 0) { notice(dead() ? '사망 후에는 연막을 1개까지만 사용할 수 있습니다' : '계략이 없습니다 (재충전 대기 중)', '#ff4655'); return; }
     K.mapOpen = true; K.curX = window.innerWidth / 2; K.curY = window.innerHeight / 2;
     ensureTopCam(); ensureMapOverlay();
     if (!mapRing) { mapRing = new T.Mesh(new T.RingGeometry(CFG.clove.E.radius - 0.4, CFG.clove.E.radius, 40), new T.MeshBasicMaterial({ color: 0xe9d5ff, side: T.DoubleSide, transparent: true, opacity: 0.9 })); mapRing.rotation.x = -Math.PI / 2; mapRing.position.y = 0.08; scene.add(mapRing); }
     mapRing.visible = true;
+    if (dead()) {   // 사망 지점 기준 지원 가능 범위 표시
+      if (!deadRing) { deadRing = new T.Mesh(new T.RingGeometry(CFG.clove.E.deadRange - 0.5, CFG.clove.E.deadRange, 64), new T.MeshBasicMaterial({ color: 0xf472b6, side: T.DoubleSide, transparent: true, opacity: 0.85 })); deadRing.rotation.x = -Math.PI / 2; scene.add(deadRing); }
+      deadRing.position.set(K.deathPos.x, 0.12, K.deathPos.z); deadRing.visible = true;
+    }
     beep(500, 0.15, 'triangle', 0.08, 800);
   }
   function closeMap() {
     K.mapOpen = false; K.mapPoint = null;
+    if (deadRing) deadRing.visible = false;
     if (mapRing) mapRing.visible = !!(K.target && K.held === 'map');
     if (mapRing && K.target && K.held === 'map') mapRing.position.set(K.target.x, 0.08, K.target.z);
     if (mapOverlay) mapOverlay.style.display = 'none';
@@ -18136,6 +18375,7 @@
     const t = -ray.ray.origin.y / dy;
     const p = ray.ray.origin.clone().addScaledVector(ray.ray.direction, t);
     p.x = Math.max(-44, Math.min(44, p.x)); p.z = Math.max(-49, Math.min(49, p.z));
+    clampToDeathRange(p);
     K.mapPoint = p;
     if (mapRing) mapRing.position.set(p.x, 0.08, p.z);
   }
@@ -18182,7 +18422,7 @@
   function tickClove(dt) {
     // 위치 기록 / 사망 감지
     if (!dead()) K.lastPos.copy(camera.position);
-    if (dead() && !K.wasDead) { K.deathAt = performance.now(); K.deathPos.copy(K.lastPos); K.proving = false; K.revInv = 0; K.bonus = 0; }
+    if (dead() && !K.wasDead) { K.deathAt = performance.now(); K.deathPos.copy(K.lastPos); K.deadUsed = 0; clearMarks(); K.proving = false; K.revInv = 0; K.bonus = 0; }
     K.wasDead = dead();
     // 쿨타임
     if (K.fireT > 0) K.fireT -= dt;
@@ -18282,7 +18522,12 @@
     }
   }, true);
 
-  document.addEventListener('mouseup', (e) => { if (e.button === 0) K.adjusting = false; }, true);
+  document.addEventListener('mouseup', (e) => {
+    if (e.button === 0) {
+      if (K.adjusting && K.held === 'map' && K.aim && isClove() && !K.mapOpen && !dead()) addMark(K.aim);   // 손 지도에서 위치 지정
+      K.adjusting = false;
+    }
+  }, true);
 
   document.addEventListener('mousedown', (e) => {
     const ag = agent(); if (!ag) return;
@@ -18290,11 +18535,8 @@
     if (K.mapOpen && isClove()) {
       e.preventDefault(); e.stopImmediatePropagation();
       if (e.button === 0) {
-        if (K.mapPoint) {
-          if (dead()) placeSmoke(K.mapPoint.x, K.mapPoint.z);
-          else { K.target = K.mapPoint.clone(); closeMap(); notice('위치 지정 — [우클릭]으로 연막 설치', '#c084fc'); }
-        }
-      } else if (e.button === 2) { if (K.mapPoint) placeSmoke(K.mapPoint.x, K.mapPoint.z); }
+        if (K.mapPoint) addMark(K.mapPoint);
+      } else if (e.button === 2) { dropMarks(K.mapPoint); }
       return;
     }
     if (isClove() && K.revInv > 0) { e.preventDefault(); e.stopImmediatePropagation(); return; }
@@ -18357,17 +18599,11 @@
         el.addEventListener('contextmenu', (ev) => { ev.preventDefault(); refund(k); });
       });
     }
-    if (!document.getElementById('naBottomHud')) {
-      const hud = document.createElement('div');
-      hud.id = 'naBottomHud';
-      hud.style.cssText = 'position:fixed; bottom:24px; left:50%; transform:translateX(-50%); display:none; gap:10px; background:rgba(15,25,35,0.88); padding:8px 16px; border-bottom:3px solid #60a5fa; border-radius:4px; color:#fff; font-size:12px; text-align:center; z-index:500; pointer-events:none;';
-      hud.innerHTML = ['C', 'Q', 'E', 'X'].map(k => `<div id="naHud${k}" style="min-width:86px;"></div>`).join('');
-      document.body.appendChild(hud);
-    }
+    window.__agtHud.ensure('naBottomHud', '#60a5fa');
     if (!document.getElementById('naPrompt')) {
       const p = document.createElement('div');
       p.id = 'naPrompt';
-      p.style.cssText = 'position:fixed; bottom:96px; left:50%; transform:translateX(-50%); display:none; z-index:520; pointer-events:none; padding:8px 18px; font-weight:bold; font-size:15px; background:rgba(30,10,60,0.9); color:#e9d5ff; border:1px solid #a855f7; border-radius:4px;';
+      p.style.cssText = 'position:fixed; bottom:176px; left:50%; transform:translateX(-50%); display:none; z-index:520; pointer-events:none; padding:8px 18px; font-weight:bold; font-size:15px; background:rgba(30,10,60,0.9); color:#e9d5ff; border:1px solid #a855f7; border-radius:4px;';
       document.body.appendChild(p);
     }
     if (!document.getElementById('naDroneOverlay')) {
@@ -18438,10 +18674,11 @@
       set('naShopED', `라운드마다 1개 무료 · 사용 후 ${C.E.recharge}초 재충전 · 착탄 지점에서 2회 음파로 적 윤곽 표시 후 사라짐 · 우클릭 튕김`);
       set('naShopXT', `X 사냥꾼의 분노 (${S.ult}/${C.X.max} pt)`);
       set('naShopXD', `거대 활 · 지도 전체/벽 관통 광선 3회 · 적중 시 ${C.X.dmg} 피해 + 위치 노출`);
-      set('naHudC', `<div style="color:${col};font-weight:bold;">[C] 드론</div><div>${S.drone ? S.drone.t.toFixed(1) + 's' : (S.held === 'drone' ? '들고 있음' : S.c + ' / ' + C.C.max)}</div>`);
-      set('naHudQ', `<div style="color:${S.held === 'shock' ? '#fff' : col};font-weight:bold;">[Q] 충격 화살</div><div>${S.q} / ${C.Q.max}${S.held === 'shock' ? ' · 튕김 ' + S.bounce : ''}</div>`);
-      set('naHudE', `<div style="color:${S.held === 'recon' ? '#fff' : col};font-weight:bold;">[E] 정찰 화살</div><div>${S.e > 0 ? '준비' + (S.held === 'recon' ? ' · 튕김 ' + S.bounce : '') : Math.ceil(S.eCd) + 's'}</div>`);
-      set('naHudX', `<div style="color:#38bdf8;font-weight:bold;">[X] 사냥꾼의 분노${lock}</div><div>${S.ultActive ? 'ACTIVE · ' + S.beams + '발' : S.ult + ' / ' + C.X.max}</div>`);
+      const _H = window.__agtHud; _H.ensure('naBottomHud', '#60a5fa');
+      _H.set('naBottomHud', 'C', { name: '올빼미 드론', cur: S.c, max: C.C.max, sub: S.drone ? S.drone.t.toFixed(1) + 's' : (S.held === 'drone' ? '들고 있음' : S.c + ' / ' + C.C.max), cls: (S.drone || S.held === 'drone') ? 'active' : (S.c > 0 ? 'ready' : 'empty') });
+      _H.set('naBottomHud', 'Q', { name: '충격 화살', cur: S.q, max: C.Q.max, sub: S.q + ' / ' + C.Q.max + (S.held === 'shock' ? ' · 튕김 ' + S.bounce : ''), cls: S.held === 'shock' ? 'active' : (S.q > 0 ? 'ready' : 'empty') });
+      _H.set('naBottomHud', 'E', { name: '정찰 화살', cur: S.e, max: C.E.max, sub: S.e > 0 ? '준비' + (S.held === 'recon' ? ' · 튕김 ' + S.bounce : '') : Math.ceil(S.eCd) + 's', cls: S.held === 'recon' ? 'active' : (S.e > 0 ? 'ready' : 'empty') });
+      _H.set('naBottomHud', 'X', { name: '사냥꾼의 분노', lock: isPrep(), ult: true, cur: S.ult, max: C.X.max, sub: S.ultActive ? 'ACTIVE · ' + S.beams + '발' : (S.ult >= C.X.max ? '준비 완료 [X]' : S.ult + ' / ' + C.X.max + ' PT'), cls: S.ultActive ? 'ult-active' : (S.ult >= C.X.max ? 'ult-ready' : '') });
     } else {
       const C = CFG.clove;
       set('naShopCT', `C 활력 징표 (${K.c}/${C.C.max})`);
@@ -18449,13 +18686,14 @@
       set('naShopQT', `Q 간섭 (${K.q}/${C.Q.max})`);
       set('naShopQD', `${C.Q.cost} ¤ · 보라색 구체 투척 · 벽에 튕김, 바닥 닿으면 즉시/공중에선 ${C.Q.fuse}초 뒤 폭발 · 범위 내 아군·적 모두 ${C.Q.dur}초 부패(체력 10까지, 처치 불가)`);
       set('naShopET', `E 계략 (${K.e}/${C.E.max})`);
-      set('naShopED', `라운드마다 1개 무료 · 추가 1개 ${C.E.extra} ¤ (클릭 구매) · 사용 후 ${C.E.recharge}초마다 1개 충전 · E로 꺼내 좌클릭 위치 지정, 우클릭 설치(준비시간엔 위치 조정만)`);
+      set('naShopED', `라운드마다 1개 무료 · 추가 1개 ${C.E.extra} ¤ (클릭 구매, 최대 ${C.E.max}개) · 사용 후 ${C.E.recharge}초마다 1개 충전 · 전술 지도로 최대 2곳 지정 후 우클릭 투하 · 지속 ${C.E.life}초 · 사망 후에도 사용 가능(1개 · ${C.E.deadLife}초 · 사망 지점 ${C.E.deadRange}m 이내)`);
       set('naShopXT', `X 아직 안 죽었어 (${K.ult}/${C.X.max} pt)`);
       set('naShopXD', `사망 후 2초 이내 X로 제자리 부활 · 2초 무적 · 12초 안에 킬/어시스트 없으면 재사망`);
-      set('naHudC', `<div style="color:#c084fc;font-weight:bold;">[C] 활력 징표</div><div>${K.boostT > 0 ? K.boostT.toFixed(1) + 's' : K.c + ' / ' + C.C.max}${K.pickWin > 0 ? ' ★' : ''}</div>`);
-      set('naHudQ', `<div style="color:${K.held === 'orb' ? '#fff' : '#c084fc'};font-weight:bold;">[Q] 간섭</div><div>${K.q} / ${C.Q.max}</div>`);
-      set('naHudE', `<div style="color:${K.held === 'map' ? '#fff' : '#c084fc'};font-weight:bold;">[E] 계략</div><div>${K.e} / ${C.E.max}${K.e < C.E.max ? ' · ' + Math.ceil(Math.max(0, K.eCd)) + 's' : ''}</div>`);
-      set('naHudX', `<div style="color:#e9d5ff;font-weight:bold;">[X] 아직 안 죽었어${lock}</div><div>${K.ult} / ${C.X.max}</div>`);
+      const _H = window.__agtHud; _H.ensure('naBottomHud', '#c084fc');
+      _H.set('naBottomHud', 'C', { name: '활력 징표', cur: K.c, max: C.C.max, sub: K.boostT > 0 ? K.boostT.toFixed(1) + 's' : (K.c + ' / ' + C.C.max + (K.pickWin > 0 ? ' ★' : '')), cls: (K.boostT > 0 || K.pickWin > 0) ? 'active' : (K.c > 0 ? 'ready' : 'empty') });
+      _H.set('naBottomHud', 'Q', { name: '간섭', cur: K.q, max: C.Q.max, sub: K.q + ' / ' + C.Q.max, cls: K.held === 'orb' ? 'active' : (K.q > 0 ? 'ready' : 'empty') });
+      _H.set('naBottomHud', 'E', { name: '계략', cur: K.e, max: C.E.max, sub: K.e + ' / ' + C.E.max + (K.marks.length ? ' · 지정 ' + K.marks.length : '') + (K.e < C.E.max ? ' · ' + Math.ceil(Math.max(0, K.eCd)) + 's' : ''), cls: (K.held === 'map' || K.mapOpen) ? 'active' : (K.e > 0 ? 'ready' : 'empty') });
+      _H.set('naBottomHud', 'X', { name: '아직 안 죽었어', lock: isPrep(), ult: true, cur: K.ult, max: C.X.max, sub: K.ult >= C.X.max ? '준비 완료 [X]' : K.ult + ' / ' + C.X.max + ' PT', cls: (K.proving || K.revInv > 0) ? 'ult-active' : (K.ult >= C.X.max ? 'ult-ready' : '') });
     }
   }
 
@@ -18504,7 +18742,7 @@
         conn.on('data', (msg) => {
           if (!msg) return;
           if (msg.type === 'naDecay' && (!msg.targetId || msg.targetId === myPeerId)) G.selfDecay = Math.max(G.selfDecay, Math.min(6, msg.dur || 4));
-          else if (msg.type === 'naSmoke' && typeof msg.x === 'number') makeSmoke(msg.x, msg.z, true);
+          else if (msg.type === 'naSmoke' && typeof msg.x === 'number') makeSmoke(msg.x, msg.z, true, msg.life);
           else if (msg.type === 'naArrow') ghostArrowSpawn(msg);
           else if (msg.type === 'naArrowEnd') { const g = NG.arrows.find(x => x.id === msg.id); if (g) ghostArrowEnd(g, new T.Vector3(msg.x, msg.y, msg.z)); }
           else if (msg.type === 'naGadget') makeGadget(msg);
@@ -18569,7 +18807,7 @@
     S.ultActive = false; S.beams = 0; S.ultT = 0; S.ultCharge = 0; S.droneArmed = false;
     endDrone();
     K.orbs.forEach(o => scene.remove(o.mesh)); K.orbs = [];
-    K.smokes.forEach(s => scene.remove(s.mesh)); K.smokes = [];
+    K.smokes.forEach(s => scene.remove(s.mesh)); K.smokes = []; clearMarks(); K.deadUsed = 0;
     K.fx.forEach(f => scene.remove(f.mesh)); K.fx = [];
     K.pickWin = 0; K.boostT = 0; K.bonus = 0; K.revInv = 0; K.proving = false; K.assistWatch = []; K.assistFlag = false;
     closeMap();
