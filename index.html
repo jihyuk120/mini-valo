@@ -17895,7 +17895,7 @@
     const origin = new T.Vector3(), dir = new T.Vector3();
     camera.getWorldPosition(origin); camera.getWorldDirection(dir);
     origin.addScaledVector(dir, 0.9); origin.y -= 0.12;
-    const speed = 22 + 48 * ch;
+    const speed = kind === 'recon' ? 16 + 24 * ch : 22 + 48 * ch;   // 정찰 화살은 비거리 짧게
     const m = new T.Group();
     const sh = new T.Mesh(new T.CylinderGeometry(0.03, 0.03, 0.8, 6), mat(0xe5e7eb)); sh.rotation.x = Math.PI / 2; m.add(sh);
     const tipc = kind === 'shock' ? 0x2563eb : 0x06b6d4;
@@ -17940,9 +17940,13 @@
     }
   }
   function stepArrow(a, dt) {
-    a.life -= dt; if (a.life <= 0) { sovaFinishArrow(a); return; }
+    a.life -= dt;
+    if (a.life <= 0) {
+      if (a.kind === 'recon' && !a.fallOnly) { a.fallOnly = true; a.v.set(0, Math.min(a.v.y, 0), 0); a.life = 4; }
+      else { sovaFinishArrow(a); return; }
+    }
     const steps = Math.max(1, Math.ceil(a.v.length() * dt / 0.25)), h = dt / steps;
-    const ens = enemyList();
+    const ens = a.kind === 'recon' ? [] : enemyList();
     for (let i = 0; i < steps && !a.done; i++) {
       a.v.y -= a.grav * h;
       const p0 = a.p.clone();
@@ -17952,9 +17956,11 @@
       }
       if (a.p.y <= 0.05) { a.p.y = 0.05; sovaFinishArrow(a); return; }
       let reflectAxis = null;
-      if (Math.abs(a.p.x) > 45) reflectAxis = 'x';
-      else if (Math.abs(a.p.z) > 50) reflectAxis = 'z';
-      const c = reflectAxis ? null : inWall(a.p, 0);
+      if (!a.fallOnly) {
+        if (Math.abs(a.p.x) > 45) reflectAxis = 'x';
+        else if (Math.abs(a.p.z) > 50) reflectAxis = 'z';
+      }
+      const c = (reflectAxis || a.fallOnly) ? null : inWall(a.p, 0);
       if (c) {
         const y0 = c.minY !== undefined ? c.minY : 0, y1 = c.maxY !== undefined ? c.maxY : 4;
         let best = 0;
@@ -17964,12 +17970,21 @@
         if (dx >= dz && dx >= dy && dx > 0) { reflectAxis = 'x'; best = dx; }
         else if (dz >= dy && dz > 0) { reflectAxis = 'z'; best = dz; }
         else if (dy > 0) { reflectAxis = 'y'; best = dy; }
-        if (!reflectAxis) { a.p.copy(p0); sovaFinishArrow(a); return; }
+        if (!reflectAxis) {
+          a.p.copy(p0);
+          if (a.kind === 'recon') { a.fallOnly = true; a.v.set(0, Math.min(a.v.y, 0), 0); }   // 정찰: 벽에 닿으면 아래로 떨어져 땅에서만 작동
+          else { sovaFinishArrow(a); return; }
+        }
       }
       if (reflectAxis) {
-        if (reflectAxis === 'y' || a.bLeft <= 0) { a.p.copy(p0); sovaFinishArrow(a); return; }
-        a.v[reflectAxis] *= -1; a.p.copy(p0); a.bLeft--;
-        beep(700, 0.05, 'square', 0.05, 400);
+        if (reflectAxis === 'y' || a.bLeft <= 0) {
+          a.p.copy(p0);
+          if (a.kind === 'recon') { a.fallOnly = true; a.v.set(0, Math.min(a.v.y, 0), 0); }
+          else { sovaFinishArrow(a); return; }
+        } else {
+          a.v[reflectAxis] *= -1; a.p.copy(p0); a.bLeft--;
+          beep(700, 0.05, 'square', 0.05, 400);
+        }
       }
     }
     a.mesh.position.copy(a.p);
@@ -18371,14 +18386,13 @@
     else if (mapRing) mapRing.visible = false;
   }
   function placeSmoke(x, z) { dropMarks(new T.Vector3(x, 0, z)); }
-  function mapKey() {   // E: 전술 지도(화면 고정) 열기 — 다시 E를 누르면 닫힘
-    if (K.mapOpen) { closeMap(); return; }
+  function mapKey() {   // E: 손에 지도를 듦(시점 이동 가능) — 다시 E면 집어넣음
+    if (K.held === 'map') { unequip(); return; }
     if (usableSmokes() <= 0) { notice('계략이 없습니다 (재충전 대기 중)', '#ff4655'); return; }
-    if (K.held || S.held) unequip();
-    if (typeof setZoom === 'function') { try { setZoom(0); } catch (e) {} }
-    if (typeof isMouseDown !== 'undefined') isMouseDown = false;
-    openMap();
-    notice('[마우스] 커서 이동 · [좌클릭] 위치 찍기(최대 2곳) · [우클릭] 찍은 자리에 투하 · [E] 닫기', '#c084fc');
+    equip('map');
+    const fd = new T.Vector3(); camera.getWorldDirection(fd); fd.y = 0; if (fd.lengthSq() > 0) fd.normalize();
+    K.mu = (camera.position.x + fd.x * 12) / 50; K.mv = -(camera.position.z + fd.z * 12) / 50; K.adjusting = false;
+    notice('[좌클릭 누른 채 이동 후 놓기] 위치 지정(최대 2곳) · [우클릭] 지정한 자리에 투하', '#c084fc');
   }
   function placeAtTarget() {
     const q = K.target || K.aim;
@@ -18803,6 +18817,7 @@
     const _mv = window.moveWithCollision;
     window.moveWithCollision = function (dx, dz) {
       if (S.drone && isSova()) return _mv.call(this, 0, 0);
+      if (isSova() && (S.held === 'ult' || S.ultCharge > 0)) return _mv.call(this, 0, 0);   // 궁 사용 중 이동 불가
       if (K.mapOpen && isClove()) return _mv.call(this, 0, 0);
       if (K.boostT > 0 && isClove()) { dx *= CFG.clove.C.speed; dz *= CFG.clove.C.speed; }
       return _mv.call(this, dx, dz);
